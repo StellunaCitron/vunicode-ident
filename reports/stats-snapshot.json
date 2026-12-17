@@ -1,0 +1,48 @@
+{
+  "date": "2026-12-17",
+  "files": {
+    "lib.rs": {
+      "budget": 22,
+      "mainline_apis": 2,
+      "proof_all": 0,
+      "proof_to_exec_ratio": 0.0,
+      "rust_mode": 41,
+      "spec_all": 0,
+      "trusted": 0,
+      "unplanned": 0,
+      "unverified": 22,
+      "verified_apis": 0,
+      "verified_exec": 0,
+      "verified_pct": 0.0
+    },
+    "tables.rs": {
+      "budget": 12,
+      "mainline_apis": 0,
+      "proof_all": 0,
+      "proof_to_exec_ratio": 0.0,
+      "rust_mode": 676,
+      "spec_all": 0,
+      "trusted": 0,
+      "unplanned": 0,
+      "unverified": 12,
+      "verified_apis": 0,
+      "verified_exec": 0,
+      "verified_pct": 0.0
+    }
+  },
+  "sha": null,
+  "totals": {
+    "budget": 34,
+    "mainline_apis": 2,
+    "proof_all": 0,
+    "proof_to_exec_ratio": 0.0,
+    "rust_mode": 717,
+    "spec_all": 0,
+    "trusted": 0,
+    "unplanned": 0,
+    "unverified": 34,
+    "verified_apis": 0,
+    "verified_exec": 0,
+    "verified_pct": 0.0
+  }
+}

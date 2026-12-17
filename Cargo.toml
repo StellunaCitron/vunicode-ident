@@ -1,0 +1,25 @@
+[package]
+name = "vunicode-ident"
+version = "1.0.27"
+edition = "2021"
+
+[lib]
+name = "unicode_ident"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.verus]
+verify = true
+
+[dependencies]
+vstd = { version = "0.0.0-2026-12-13-1030", default-features = false }
+
+[dev-dependencies]
+fst = "0.4"
+roaring = "0.11"
+ucd-trie = { version = "0.1", default-features = false }
+unicode-xid = "0.2.6"
+
+[patch.crates-io]
+unicode-xid = { git = "https://github.com/dtolnay-contrib/unicode-xid", branch = "unicode18.0.0" }

@@ -1,0 +1,14 @@
+name = "vunicode-ident"
+upstream_crate = "unicode-ident"
+upstream_version = "1.0.27"
+
+[stats]
+unplanned = []
+
+[tcb]
+
+[[tcb.allow]]
+file = "src/lib.rs"
+kind = "unsafe"
+symbol = "LEAF.0.get_unchecked(offset)"
+reason = "is_xid_start and is_xid_continue preserve the upstream unchecked reads; Verus proves offset < LEAF_DATA@.len() from the concrete trie tables and vstd's slice contract."
