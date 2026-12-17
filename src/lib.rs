@@ -249,6 +249,15 @@
 //! this data structure is straight-line code with no need for branching.
 
 #![no_std]
+#![cfg_attr(
+    not(verus_keep_ghost),
+    allow(
+        unused_features,
+        reason = "feature gates shared with Verus attribute mode"
+    )
+)]
+#![feature(proc_macro_hygiene)]
+#![cfg_attr(not(verus_keep_ghost), feature(stmt_expr_attributes))]
 #![doc(html_root_url = "https://docs.rs/unicode-ident/1.0.27")]
 #![allow(
     clippy::doc_markdown,
@@ -259,13 +268,50 @@
 #[rustfmt::skip]
 mod tables;
 
+#[cfg(verus_keep_ghost)]
+use crate::tables::{LEAF_DATA, TRIE_CONTINUE_DATA, TRIE_START_DATA};
+use vstd::prelude::*;
+
 pub use crate::tables::UNICODE_VERSION;
 use crate::tables::{
     ASCII_CONTINUE, ASCII_START, CHUNK, LEAF, LEAF_CONTINUE, LEAF_START, TRIE_CONTINUE, TRIE_START,
     ZERO_CONTINUE, ZERO_START,
 };
 
+verus! {
+#[verifier::memoize]
+spec fn leaf_bytes() -> Seq<u8> { LEAF_DATA@ }
+
+#[verifier::memoize]
+spec fn trie_start_bytes() -> Seq<u8> { TRIE_START_DATA@ }
+
+#[verifier::memoize]
+spec fn trie_continue_bytes() -> Seq<u8> { TRIE_CONTINUE_DATA@ }
+
+spec fn trie_bit(ch: char, trie: Seq<u8>, base: int) -> bool {
+    trie_byte(ch as int / 8, trie, base) >> (ch as u32 % 8) & 1 != 0
+}
+
+spec fn trie_byte(byte: int, trie: Seq<u8>, base: int) -> u8 {
+    let index = byte / (CHUNK as int);
+    let chunk = if index < trie.len() { trie[index] } else { 0u8 };
+    let offset = base + chunk as int * (CHUNK as int) / 2 + byte % (CHUNK as int);
+    leaf_bytes()[offset]
+}
+
+pub closed spec fn spec_is_xid_start(ch: char) -> bool {
+    if (ch as int) < 128 { ASCII_START & (1u128 << (ch as u128)) != 0 }
+    else { trie_bit(ch, TRIE_START_DATA@, LEAF_START as int) }
+}
+
+pub closed spec fn spec_is_xid_continue(ch: char) -> bool {
+    if (ch as int) < 128 { ASCII_CONTINUE & (1u128 << (ch as u128)) != 0 }
+    else { trie_bit(ch, TRIE_CONTINUE_DATA@, LEAF_CONTINUE as int) }
+}
+}
+
 /// Whether the character has the Unicode property XID\_Start.
+#[verus_spec(returns spec_is_xid_start(ch))]
 pub fn is_xid_start(ch: char) -> bool {
     if ch.is_ascii() {
         return ASCII_START & (1 << ch as u128) != 0;
@@ -274,11 +320,14 @@ pub fn is_xid_start(ch: char) -> bool {
         .0
         .get(ch as usize / 8 / CHUNK)
         .unwrap_or(&TRIE_START.0[ZERO_START]);
+    proof! { lemma_start_bounds(); }
     let offset = LEAF_START + chunk as usize * CHUNK / 2 + ch as usize / 8 % CHUNK;
+    proof! { assert(offset < LEAF_DATA@.len()); }
     unsafe { LEAF.0.get_unchecked(offset) }.wrapping_shr(ch as u32 % 8) & 1 != 0
 }
 
 /// Whether the character has the Unicode property XID\_Continue.
+#[verus_spec(returns spec_is_xid_continue(ch))]
 pub fn is_xid_continue(ch: char) -> bool {
     if ch.is_ascii() {
         return ASCII_CONTINUE & (1 << ch as u128) != 0;
@@ -287,6 +336,163 @@ pub fn is_xid_continue(ch: char) -> bool {
         .0
         .get(ch as usize / 8 / CHUNK)
         .unwrap_or(&TRIE_CONTINUE.0[ZERO_CONTINUE]);
+    proof! { lemma_continue_bounds(); }
     let offset = LEAF_CONTINUE + chunk as usize * CHUNK / 2 + ch as usize / 8 % CHUNK;
+    proof! { assert(offset < LEAF_DATA@.len()); }
     unsafe { LEAF.0.get_unchecked(offset) }.wrapping_shr(ch as u32 % 8) & 1 != 0
+}
+
+verus! {
+spec fn checked(pred: spec_fn(int) -> bool, lo: int, hi: int) -> bool
+    decreases hi - lo,
+{
+    if hi <= lo { true }
+    else if hi == lo + 1 { pred(lo) }
+    else {
+        let mid = (lo + hi) / 2;
+        checked(pred, lo, mid) && checked(pred, mid, hi)
+    }
+}
+
+proof fn lemma_checked(pred: spec_fn(int) -> bool, lo: int, hi: int, i: int)
+    requires lo <= i < hi, checked(pred, lo, hi),
+    ensures pred(i),
+    decreases hi - lo,
+{
+    if hi > lo + 1 {
+        let mid = (lo + hi) / 2;
+        if i < mid { lemma_checked(pred, lo, mid, i); }
+        else { lemma_checked(pred, mid, hi, i); }
+    }
+}
+
+spec fn start_byte(byte: int) -> u8 { trie_byte(byte, trie_start_bytes(), LEAF_START as int) }
+
+spec fn continue_byte(byte: int) -> u8 { trie_byte(byte, trie_continue_bytes(), LEAF_CONTINUE as int) }
+
+spec fn letter(code: int) -> bool { 65 <= code <= 90 || 97 <= code <= 122 }
+
+spec fn ascii_agrees(code: int) -> bool {
+    let start = ASCII_START & (1u128 << (code as u128)) != 0;
+    let cont = ASCII_CONTINUE & (1u128 << (code as u128)) != 0;
+    let shift = code as u32 % 8;
+    &&& start == letter(code)
+    &&& cont == (letter(code) || 48 <= code <= 57 || code == 95)
+    &&& (start_byte(code / 8) >> shift & 1) == 0
+    &&& (continue_byte(code / 8) >> shift & 1) == 0
+}
+
+proof fn lemma_ascii(ch: char)
+    requires (ch as int) < 128,
+    ensures spec_is_xid_start(ch) == ('A' <= ch <= 'Z' || 'a' <= ch <= 'z'),
+        spec_is_xid_continue(ch) == ('A' <= ch <= 'Z' || 'a' <= ch <= 'z' || '0' <= ch <= '9' || ch == '_'),
+        !trie_bit(ch, TRIE_START_DATA@, LEAF_START as int),
+        !trie_bit(ch, TRIE_CONTINUE_DATA@, LEAF_CONTINUE as int),
+{
+    assert(checked(|i: int| ascii_agrees(i), 0, 128)) by {
+        reveal(LEAF_DATA);
+        reveal(TRIE_START_DATA);
+        reveal(TRIE_CONTINUE_DATA);
+        assert(checked(|i: int| ascii_agrees(i), 0, 128)) by (compute_only);
+    }
+    lemma_checked(|i: int| ascii_agrees(i), 0, 128, ch as int);
+}
+
+spec fn zero_bytes(i: int) -> bool {
+    leaf_bytes()[LEAF_START as int + i] == 0 && leaf_bytes()[LEAF_CONTINUE as int + i] == 0
+}
+
+proof fn lemma_zero_bytes(i: int)
+    requires 0 <= i < CHUNK,
+    ensures zero_bytes(i),
+{
+    assert(checked(|i: int| zero_bytes(i), 0, 64)) by {
+        reveal(LEAF_DATA);
+        assert(checked(|i: int| zero_bytes(i), 0, 64)) by (compute_only);
+    }
+    lemma_checked(|i: int| zero_bytes(i), 0, 64, i);
+}
+
+proof fn lemma_tail(ch: char)
+    ensures ch as int / 8 / 64 >= TRIE_START_DATA@.len() ==> !spec_is_xid_start(ch),
+        ch as int / 8 / 64 >= TRIE_CONTINUE_DATA@.len() ==> !spec_is_xid_continue(ch),
+{
+    lemma_zero_bytes(ch as int / 8 % 64);
+    let shift = ch as u32 % 8;
+    assert((0u8 >> shift) & 1 == 0) by (bit_vector);
+    let byte = ch as int / 8;
+    assert(TRIE_START_DATA@.len() == 511 && TRIE_CONTINUE_DATA@.len() == 1793);
+    if byte / 64 >= 511 { assert(start_byte(byte) == 0); }
+    if byte / 64 >= 1793 { assert(continue_byte(byte) == 0); }
+}
+
+spec fn lane_included(start: int, cont: int, lane: int) -> bool {
+    leaf_bytes()[start + lane] & !leaf_bytes()[cont + lane] == 0
+}
+
+#[verifier::memoize]
+spec fn window_included(start: int, cont: int) -> bool {
+    checked(|lane: int| lane_included(start, cont, lane), 0, 64)
+}
+
+spec fn chunk_included(index: int) -> bool {
+    window_included(LEAF_START as int + trie_start_bytes()[index] as int * 32,
+        LEAF_CONTINUE as int + trie_continue_bytes()[index] as int * 32)
+}
+
+pub proof fn lemma_start_implies_continue(ch: char)
+    ensures spec_is_xid_start(ch) ==> spec_is_xid_continue(ch),
+{
+    let byte = ch as int / 8;
+    if (ch as int) < 128 {
+        lemma_ascii(ch);
+    } else if byte / 64 >= TRIE_START_DATA@.len() {
+        lemma_tail(ch);
+    } else {
+        assert(checked(|i: int| chunk_included(i), 0, 511)) by {
+            reveal(LEAF_DATA);
+            reveal(TRIE_START_DATA);
+            reveal(TRIE_CONTINUE_DATA);
+            assert(checked(|i: int| chunk_included(i), 0, 511)) by (compute_only);
+        }
+        lemma_checked(|i: int| chunk_included(i), 0, 511, byte / 64);
+        let start_base = LEAF_START as int + trie_start_bytes()[byte / 64] as int * 32;
+        let cont_base = LEAF_CONTINUE as int + trie_continue_bytes()[byte / 64] as int * 32;
+        lemma_checked(|lane: int| lane_included(start_base, cont_base, lane), 0, 64, byte % 64);
+        let start = start_byte(byte);
+        let cont = continue_byte(byte);
+        let shift = ch as u32 % 8;
+        assert(start & !cont == 0 ==> (start >> shift) & 1 != 0 ==> (cont >> shift) & 1 != 0) by (bit_vector);
+    }
+}
+
+proof fn lemma_start_bounds()
+    ensures ZERO_START < TRIE_START_DATA@.len(),
+        TRIE_START_DATA@[ZERO_START as int] == 0,
+        forall|i: int| 0 <= i < TRIE_START_DATA@.len() ==>
+            LEAF_START as int + (#[trigger] TRIE_START_DATA@[i]) as int * (CHUNK as int / 2) + CHUNK <= LEAF_DATA@.len(),
+        forall|i: int| 0 <= i < 511 ==> #[trigger] TRIE_START_DATA@[i] <= 250,
+{
+    reveal(TRIE_START_DATA);
+    assert(TRIE_START_DATA@[ZERO_START as int] == 0) by (compute_only);
+    assert(checked(|j: int| TRIE_START_DATA@[j] <= 250, 0, 511)) by (compute_only);
+    assert forall|i: int| 0 <= i < 511 implies #[trigger] TRIE_START_DATA@[i] <= 250 by {
+        lemma_checked(|j: int| TRIE_START_DATA@[j] <= 250, 0, 511, i);
+    }
+}
+
+proof fn lemma_continue_bounds()
+    ensures ZERO_CONTINUE < TRIE_CONTINUE_DATA@.len(),
+        TRIE_CONTINUE_DATA@[ZERO_CONTINUE as int] == 0,
+        forall|i: int| 0 <= i < TRIE_CONTINUE_DATA@.len() ==>
+            LEAF_CONTINUE as int + (#[trigger] TRIE_CONTINUE_DATA@[i]) as int * (CHUNK as int / 2) + CHUNK <= LEAF_DATA@.len(),
+        forall|i: int| 0 <= i < 1793 ==> #[trigger] TRIE_CONTINUE_DATA@[i] <= 154,
+{
+    reveal(TRIE_CONTINUE_DATA);
+    assert(TRIE_CONTINUE_DATA@[ZERO_CONTINUE as int] == 0) by (compute_only);
+    assert(checked(|j: int| TRIE_CONTINUE_DATA@[j] <= 154, 0, 1793)) by (compute_only);
+    assert forall|i: int| 0 <= i < 1793 implies #[trigger] TRIE_CONTINUE_DATA@[i] <= 154 by {
+        lemma_checked(|j: int| TRIE_CONTINUE_DATA@[j] <= 154, 0, 1793, i);
+    }
+}
 }
