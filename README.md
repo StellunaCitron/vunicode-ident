@@ -11,11 +11,22 @@ used to initialize the upstream-layout statics (10,408 bytes in the size test).
 - Each out-of-range chunk selects a verified all-zero window and returns false.
 - XID_Start is a subset of XID_Continue for every scalar value. The proof checks
   bit inclusion across the actual leaf windows, reusing shared offset pairs.
+- For every Rust `char`, `lemma_xid_ranges(ch)` proves that each predicate is
+  true **if and only if** the code point belongs to one of the inclusive
+  Unicode 18.0 ranges in `ucd::XID_START` or `ucd::XID_CONTINUE`, respectively.
+  This covers the gaps between ranges as well as the first and last code points.
+
+The native library does not include the reference arrays in `specs/ucd.rs`.
+`reference_ranges_match_upstream` checks their order and compares every entry
+with the `ucd-generate` output in `upstream/tests/tables/tables.rs`.
+`predicates_match_upstream_ranges` independently checks both public functions
+for every Rust `char` by binary search over those upstream ranges. Verus proves
+agreement with the reference arrays, not the correctness of `ucd-generate` or
+the Unicode Character Database itself.
 
 The only crate-local trust-audit hits are the two original unsafe reads. Both
 meet the existing vstd precondition; there are no local external specifications
-or trusted function bodies. The specification describes the bundled tables,
-not an independent derivation from the Unicode Character Database.
+or trusted function bodies.
 
 With a Rust/Verus toolchain on `PATH` (or configured via `VERIKIT_VERUS_BIN` and
 `VERIKIT_RUSTC_TOOLCHAIN`):
