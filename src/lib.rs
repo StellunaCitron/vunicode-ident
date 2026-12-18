@@ -269,6 +269,15 @@
 mod tables;
 
 #[cfg(verus_keep_ghost)]
+#[path = "../specs/ranges.rs"]
+mod ranges;
+#[cfg(verus_keep_ghost)]
+#[path = "../specs/ucd.rs"]
+pub mod ucd;
+#[cfg(verus_keep_ghost)]
+pub use ranges::{in_xid_ranges, lemma_xid_ranges};
+
+#[cfg(verus_keep_ghost)]
 use crate::tables::{LEAF_DATA, TRIE_CONTINUE_DATA, TRIE_START_DATA};
 use vstd::prelude::*;
 
